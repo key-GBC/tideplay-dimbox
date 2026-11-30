@@ -19,6 +19,7 @@ import com.dimbox.product.mapper.CategoryMapper;
 import com.dimbox.product.mapper.ProductMapper;
 import com.dimbox.product.mapper.ProductSkuMapper;
 import com.dimbox.product.service.ProductService;
+import com.dimbox.product.cache.ProductCacheService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,6 +40,7 @@ public class ProductServiceImpl implements ProductService {
     private final ProductMapper productMapper;
     private final ProductSkuMapper productSkuMapper;
     private final CategoryMapper categoryMapper;
+    private final ProductCacheService productCacheService;
     private final BrandMapper brandMapper;
 
     @Override
@@ -91,24 +93,32 @@ public class ProductServiceImpl implements ProductService {
 
     @Override
     public ProductDetailResponseDto detail(Long id) {
-        return detailInternal(id, true);
+        ProductDetailResponseDto dto = productCacheService.getDetail(id, () -> loadDetail(id, true));
+        if (dto == null) {
+            throw ProductErrorCode.PRODUCT_NOT_FOUND.exception();
+        }
+        return dto;
     }
 
     @Override
     public ProductDetailResponseDto adminDetail(Long id) {
-        return detailInternal(id, false);
+        ProductDetailResponseDto dto = loadDetail(id, false);
+        if (dto == null) {
+            throw ProductErrorCode.PRODUCT_NOT_FOUND.exception();
+        }
+        return dto;
     }
 
     /**
-     * 查询商品详情；onlyOnSale 为 true 时仅对「上架」商品开放且只返回上架款式。
+     * 查库并组装商品详情；商品不存在或用户端下架时返回 null（供缓存做空值缓存）。
      */
-    private ProductDetailResponseDto detailInternal(Long id, boolean onlyOnSale) {
+    private ProductDetailResponseDto loadDetail(Long id, boolean onlyOnSale) {
         Product product = productMapper.selectById(id);
         if (product == null) {
-            throw ProductErrorCode.PRODUCT_NOT_FOUND.exception();
+            return null;
         }
         if (onlyOnSale && (product.getStatus() == null || product.getStatus() != 1)) {
-            throw ProductErrorCode.PRODUCT_NOT_FOUND.exception();
+            return null;
         }
         List<SkuResponseDto> skus = productSkuMapper.selectList(
                 new LambdaQueryWrapper<ProductSku>()
@@ -189,6 +199,7 @@ public class ProductServiceImpl implements ProductService {
         // P0 简化：删除旧 SKU 后重建（会重置 SKU id 和库存，订单模块接入后需改成按 id 更新）
         productSkuMapper.delete(new LambdaQueryWrapper<ProductSku>().eq(ProductSku::getProductId, id));
         saveSkus(id, request.getSkus());
+        productCacheService.evict(id);
     }
 
     @Override
@@ -200,6 +211,7 @@ public class ProductServiceImpl implements ProductService {
         product.setId(id);
         product.setStatus(status);
         productMapper.updateById(product);
+        productCacheService.evict(id);
     }
 
     @Override
@@ -216,28 +228,31 @@ public class ProductServiceImpl implements ProductService {
         sku.setStock(request.getStock());
         sku.setStatus(1);
         productSkuMapper.insert(sku);
+        productCacheService.evict(productId);
         return sku.getId();
     }
 
     @Override
     public void updateSku(Long skuId, SkuRequestDto request) {
-        getSku(skuId);
-        ProductSku sku = new ProductSku();
-        sku.setId(skuId);
-        sku.setSkuName(request.getSkuName());
-        sku.setImage(request.getImage());
-        sku.setPrice(request.getPrice());
-        sku.setStock(request.getStock());
-        productSkuMapper.updateById(sku);
+        ProductSku sku = getSku(skuId);
+        ProductSku update = new ProductSku();
+        update.setId(skuId);
+        update.setSkuName(request.getSkuName());
+        update.setImage(request.getImage());
+        update.setPrice(request.getPrice());
+        update.setStock(request.getStock());
+        productSkuMapper.updateById(update);
+        productCacheService.evict(sku.getProductId());
     }
 
     @Override
     public void updateSkuStatus(Long skuId, Integer status) {
-        getSku(skuId);
-        ProductSku sku = new ProductSku();
-        sku.setId(skuId);
-        sku.setStatus(status);
-        productSkuMapper.updateById(sku);
+        ProductSku sku = getSku(skuId);
+        ProductSku update = new ProductSku();
+        update.setId(skuId);
+        update.setStatus(status);
+        productSkuMapper.updateById(update);
+        productCacheService.evict(sku.getProductId());
     }
 
     @Override
@@ -250,6 +265,7 @@ public class ProductServiceImpl implements ProductService {
             throw ProductErrorCode.SKU_LAST_ONE.exception();
         }
         productSkuMapper.deleteById(skuId);
+        productCacheService.evict(sku.getProductId());
     }
 
     @Override
@@ -261,6 +277,7 @@ public class ProductServiceImpl implements ProductService {
         // 商品与 SKU 一起逻辑删除
         productMapper.deleteById(id);
         productSkuMapper.delete(new LambdaQueryWrapper<ProductSku>().eq(ProductSku::getProductId, id));
+        productCacheService.evict(id);
     }
 
     /**
