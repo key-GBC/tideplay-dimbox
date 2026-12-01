@@ -21,6 +21,8 @@ import com.dimbox.promotion.enums.PromotionErrorCode;
 import com.dimbox.promotion.mapper.BlindBoxItemMapper;
 import com.dimbox.promotion.mapper.BlindBoxOrderMapper;
 import com.dimbox.promotion.mapper.BlindBoxSeriesMapper;
+import com.dimbox.promotion.mq.BlindBoxMessage;
+import com.dimbox.promotion.mq.BlindBoxMessageProducer;
 import com.dimbox.promotion.service.BlindBoxService;
 import feign.FeignException;
 import lombok.RequiredArgsConstructor;
@@ -42,6 +44,7 @@ public class BlindBoxServiceImpl implements BlindBoxService {
     private final BlindBoxItemMapper itemMapper;
     private final BlindBoxOrderMapper orderMapper;
     private final ProductClient productClient;
+    private final BlindBoxMessageProducer blindBoxMessageProducer;
 
     @Override
     public PageResult<SeriesListResponseDto> pageSeries(SeriesListQueryDto query) {
@@ -83,26 +86,30 @@ public class BlindBoxServiceImpl implements BlindBoxService {
             throw PromotionErrorCode.BLINDBOX_ITEM_NOT_FOUND.exception();
         }
 
+        // 概率抽取 + 同步扣库存：这两步必须同步，是防超卖的正确性核心
         BlindBoxItem selected = randomSelect(items);
         deductStock(selected.getSkuId());
 
-        BlindBoxOrder order = new BlindBoxOrder();
-        order.setOrderNo(String.valueOf(IdWorker.getId()));
-        order.setUserId(userId);
-        order.setSeriesId(seriesId);
-        order.setItemId(selected.getId());
-        order.setSkuId(selected.getSkuId());
-        order.setPrice(series.getPrice());
-        order.setIsHidden(selected.getIsHidden());
+        // 落库交给 MQ 异步处理，消息携带抽盒结果快照
+        String orderNo = String.valueOf(IdWorker.getId());
+        BlindBoxMessage message = new BlindBoxMessage(
+                orderNo,
+                userId,
+                seriesId,
+                selected.getId(),
+                selected.getSkuId(),
+                series.getPrice(),
+                selected.getIsHidden());
         try {
-            orderMapper.insert(order);
+            blindBoxMessageProducer.send(message);
         } catch (Exception e) {
+            // 发消息失败：回补库存，保证「扣了库存就有消息」最终一致
             restoreStock(selected.getSkuId());
             throw e;
         }
 
         DrawResponseDto dto = new DrawResponseDto();
-        dto.setOrderNo(order.getOrderNo());
+        dto.setOrderNo(orderNo);
         dto.setStyleName(selected.getStyleName());
         dto.setImage(selected.getImage());
         dto.setIsHidden(selected.getIsHidden());
