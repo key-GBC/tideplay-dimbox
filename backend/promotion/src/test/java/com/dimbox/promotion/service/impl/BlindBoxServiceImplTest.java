@@ -12,6 +12,8 @@ import com.dimbox.promotion.enums.PromotionErrorCode;
 import com.dimbox.promotion.mapper.BlindBoxItemMapper;
 import com.dimbox.promotion.mapper.BlindBoxOrderMapper;
 import com.dimbox.promotion.mapper.BlindBoxSeriesMapper;
+import com.dimbox.promotion.mq.BlindBoxMessage;
+import com.dimbox.promotion.mq.BlindBoxMessageProducer;
 import feign.FeignException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,6 +27,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -41,6 +44,8 @@ class BlindBoxServiceImplTest {
     private BlindBoxOrderMapper orderMapper;
     @Mock
     private ProductClient productClient;
+    @Mock
+    private BlindBoxMessageProducer blindBoxMessageProducer;
 
     @InjectMocks
     private BlindBoxServiceImpl blindBoxService;
@@ -68,7 +73,7 @@ class BlindBoxServiceImplTest {
         assertThat(result.getOrderNo()).isNotBlank();
         assertThat(result.getStyleName()).isNotBlank();
         verify(productClient).deduct(any(StockOperateRequest.class));
-        verify(orderMapper).insert(any(BlindBoxOrder.class));
+        verify(blindBoxMessageProducer).send(any(BlindBoxMessage.class));
     }
 
     @Test
@@ -116,7 +121,7 @@ class BlindBoxServiceImplTest {
     void drawBlindbox_落库失败时回补库存() {
         when(itemMapper.selectList(any())).thenReturn(List.of(item(1L, 100L, 10000)));
         when(productClient.deduct(any(StockOperateRequest.class))).thenReturn(Result.success());
-        when(orderMapper.insert(any(BlindBoxOrder.class))).thenThrow(new RuntimeException("db error"));
+        doThrow(new RuntimeException("db error")).when(blindBoxMessageProducer).send(any(BlindBoxMessage.class));
 
         assertThatThrownBy(() -> blindBoxService.drawBlindbox(200L, 1L))
                 .isInstanceOf(RuntimeException.class)
