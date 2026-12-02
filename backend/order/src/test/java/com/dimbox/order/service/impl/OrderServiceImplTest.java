@@ -16,7 +16,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import com.dimbox.order.entity.OrderItem;
+import com.dimbox.order.entity.OrderOutbox;
+import com.dimbox.order.mapper.OrderOutboxMapper;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -37,6 +43,12 @@ class OrderServiceImplTest {
 
     @Mock
     private ProductClient productClient;
+
+    @Mock
+    private OrderOutboxMapper orderOutboxMapper;
+
+    @Spy
+    private ObjectMapper objectMapper = new ObjectMapper();
 
     @InjectMocks
     private OrderServiceImpl orderService;
@@ -106,5 +118,26 @@ class OrderServiceImplTest {
         assertThatThrownBy(() -> orderService.createOrder(1L, request))
                 .isInstanceOf(BizException.class)
                 .hasMessage("库存不足");
+    }
+
+    @Test
+    void cancel_改状态并写outbox且不再同步回补() {
+        Order order = new Order();
+        order.setId(1L);
+        order.setUserId(1L);
+        order.setOrderNo("NO-1");
+        order.setStatus(10);
+        when(orderMapper.selectById(1L)).thenReturn(order);
+
+        OrderItem item = new OrderItem();
+        item.setSkuId(1001L);
+        item.setQuantity(2);
+        when(orderItemMapper.selectList(any())).thenReturn(List.of(item));
+
+        orderService.cancel(1L, 1L);
+
+        verify(orderMapper).updateById(any(Order.class));
+        verify(orderOutboxMapper).insert(any(OrderOutbox.class));
+        verify(productClient, never()).restore(any());
     }
 }
