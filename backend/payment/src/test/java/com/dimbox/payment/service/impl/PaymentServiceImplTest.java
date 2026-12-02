@@ -9,6 +9,9 @@ import com.dimbox.payment.dto.PaymentResponseDto;
 import com.dimbox.payment.entity.Payment;
 import com.dimbox.payment.enums.PaymentStatus;
 import com.dimbox.payment.mapper.PaymentMapper;
+import com.dimbox.payment.client.BlindBoxClient;
+import com.dimbox.payment.client.BlindBoxOrderInfo;
+import com.dimbox.payment.dto.BlindBoxPayCallbackRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -32,6 +35,9 @@ class PaymentServiceImplTest {
 
     @Mock
     private OrderClient orderClient;
+
+    @Mock
+    private BlindBoxClient blindBoxClient;
 
     @InjectMocks
     private PaymentServiceImpl paymentService;
@@ -124,6 +130,51 @@ class PaymentServiceImplTest {
         paymentService.callback(callback);
 
         verify(orderClient).markPaid("202611030001");
+        verify(paymentMapper).updateById(any(Payment.class));
+    }
+
+    @Test
+    void create_盲盒类型时查盲盒单创建支付单() {
+        BlindBoxOrderInfo info = new BlindBoxOrderInfo();
+        info.setOrderNo("BB-1");
+        info.setUserId(1L);
+        info.setStatus(0);
+        info.setPrice(5900);
+        when(blindBoxClient.getBlindBoxOrder("BB-1")).thenReturn(Result.success(info));
+        when(paymentMapper.selectOne(any())).thenReturn(null);
+
+        CreatePaymentRequestDto blindRequest = new CreatePaymentRequestDto();
+        blindRequest.setOrderNo("BB-1");
+        blindRequest.setBizType("BLINDBOX");
+
+        PaymentResponseDto dto = paymentService.create(1L, blindRequest);
+
+        assertThat(dto.getAmount()).isEqualTo(5900);
+        verify(paymentMapper).insert(any(Payment.class));
+    }
+
+    @Test
+    void callback_盲盒类型时回调promotion触发抽盒() {
+        Payment pending = new Payment();
+        pending.setId(100L);
+        pending.setPaymentNo("P1");
+        pending.setOrderNo("BB-1");
+        pending.setUserId(1L);
+        pending.setAmount(5900);
+        pending.setStatus(PaymentStatus.PENDING.getCode());
+        pending.setBizType("BLINDBOX");
+
+        when(paymentMapper.selectOne(any())).thenReturn(pending);
+        when(blindBoxClient.payCallback(any(BlindBoxPayCallbackRequest.class)))
+                .thenReturn(Result.success());
+
+        PaymentCallbackRequestDto callback = new PaymentCallbackRequestDto();
+        callback.setPaymentNo("P1");
+        callback.setChannel("mock");
+
+        paymentService.callback(callback);
+
+        verify(blindBoxClient).payCallback(any(BlindBoxPayCallbackRequest.class));
         verify(paymentMapper).updateById(any(Payment.class));
     }
 }

@@ -2,6 +2,9 @@ package com.dimbox.promotion.service.impl;
 
 import com.dimbox.common.exception.BizException;
 import com.dimbox.common.result.Result;
+import com.dimbox.promotion.client.CreatePaymentRequest;
+import com.dimbox.promotion.client.PaymentClient;
+import com.dimbox.promotion.client.PaymentInfoResponse;
 import com.dimbox.promotion.client.ProductClient;
 import com.dimbox.promotion.client.StockOperateRequest;
 import com.dimbox.promotion.dto.blindbox.DrawResponseDto;
@@ -27,6 +30,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -46,6 +50,8 @@ class BlindBoxServiceImplTest {
     private ProductClient productClient;
     @Mock
     private BlindBoxMessageProducer blindBoxMessageProducer;
+    @Mock
+    private PaymentClient paymentClient;
 
     @InjectMocks
     private BlindBoxServiceImpl blindBoxService;
@@ -59,21 +65,22 @@ class BlindBoxServiceImplTest {
         series.setName("测试系列");
         series.setPrice(5900);
         series.setStatus(1);
-        when(seriesMapper.selectById(1L)).thenReturn(series);
     }
 
     @Test
-    void drawBlindbox_成功时扣库存并落库() {
-        when(itemMapper.selectList(any()))
-                .thenReturn(List.of(item(1L, 100L, 5000), item(2L, 101L, 5000)));
-        when(productClient.deduct(any(StockOperateRequest.class))).thenReturn(Result.success());
+    void drawBlindbox_成功时创建抽盒单和支付单() {
+        when(seriesMapper.selectById(1L)).thenReturn(series);
+        PaymentInfoResponse payment = new PaymentInfoResponse();
+        payment.setPaymentNo("P-1");
+        when(paymentClient.create(anyLong(), any(CreatePaymentRequest.class))).thenReturn(Result.success(payment));
 
         DrawResponseDto result = blindBoxService.drawBlindbox(200L, 1L);
 
         assertThat(result.getOrderNo()).isNotBlank();
-        assertThat(result.getStyleName()).isNotBlank();
-        verify(productClient).deduct(any(StockOperateRequest.class));
-        verify(blindBoxMessageProducer).send(any(BlindBoxMessage.class));
+        assertThat(result.getPaymentNo()).isEqualTo("P-1");
+        verify(orderMapper).insert(any(BlindBoxOrder.class));
+        verify(paymentClient).create(anyLong(), any(CreatePaymentRequest.class));
+        verify(productClient, never()).deduct(any());
     }
 
     @Test
@@ -83,50 +90,65 @@ class BlindBoxServiceImplTest {
         assertThatThrownBy(() -> blindBoxService.drawBlindbox(200L, 1L))
                 .isInstanceOf(BizException.class)
                 .hasMessage(PromotionErrorCode.BLINDBOX_SERIES_NOT_FOUND.getMessage());
+    }
+
+    @Test
+    void payCallback_成功时抽款式扣库存发消息() {
+        when(orderMapper.selectOne(any())).thenReturn(order(1L, 1));
+        when(itemMapper.selectList(any())).thenReturn(List.of(item(1L, 100L, 10000)));
+
+        blindBoxService.payCallback("NO-1", "P-1");
+
+        verify(productClient).deduct(any(StockOperateRequest.class));
+        verify(blindBoxMessageProducer).send(any(BlindBoxMessage.class));
+        verify(orderMapper).updateById(any(BlindBoxOrder.class));
+    }
+
+    @Test
+    void payCallback_已抽时跳过() {
+        when(orderMapper.selectOne(any())).thenReturn(order(1L, 2));
+
+        blindBoxService.payCallback("NO-1", "P-1");
+
         verify(productClient, never()).deduct(any());
+        verify(blindBoxMessageProducer, never()).send(any());
     }
 
     @Test
-    void drawBlindbox_系列无款式时抛异常() {
-        when(itemMapper.selectList(any())).thenReturn(List.of());
-
-        assertThatThrownBy(() -> blindBoxService.drawBlindbox(200L, 1L))
-                .isInstanceOf(BizException.class)
-                .hasMessage(PromotionErrorCode.BLINDBOX_ITEM_NOT_FOUND.getMessage());
-    }
-
-    @Test
-    void drawBlindbox_概率和不为10000时抛异常() {
-        when(itemMapper.selectList(any()))
-                .thenReturn(List.of(item(1L, 100L, 5000), item(2L, 101L, 4000)));
-
-        assertThatThrownBy(() -> blindBoxService.drawBlindbox(200L, 1L))
-                .isInstanceOf(BizException.class)
-                .hasMessage(PromotionErrorCode.PROBABILITY_SUM_ERROR.getMessage());
-    }
-
-    @Test
-    void drawBlindbox_库存不足时抛异常() {
+    void payCallback_库存不足时抛异常() {
         FeignException feignException = mock(FeignException.class);
         when(feignException.status()).thenReturn(409);
+        when(orderMapper.selectOne(any())).thenReturn(order(1L, 1));
         when(itemMapper.selectList(any())).thenReturn(List.of(item(1L, 100L, 10000)));
         when(productClient.deduct(any(StockOperateRequest.class))).thenThrow(feignException);
 
-        assertThatThrownBy(() -> blindBoxService.drawBlindbox(200L, 1L))
+        assertThatThrownBy(() -> blindBoxService.payCallback("NO-1", "P-1"))
                 .isInstanceOf(BizException.class)
                 .hasMessage(PromotionErrorCode.STOCK_NOT_ENOUGH.getMessage());
     }
 
     @Test
-    void drawBlindbox_落库失败时回补库存() {
+    void payCallback_发消息失败时回补库存() {
+        when(orderMapper.selectOne(any())).thenReturn(order(1L, 1));
         when(itemMapper.selectList(any())).thenReturn(List.of(item(1L, 100L, 10000)));
         when(productClient.deduct(any(StockOperateRequest.class))).thenReturn(Result.success());
-        doThrow(new RuntimeException("db error")).when(blindBoxMessageProducer).send(any(BlindBoxMessage.class));
+        doThrow(new RuntimeException("mq error")).when(blindBoxMessageProducer).send(any(BlindBoxMessage.class));
 
-        assertThatThrownBy(() -> blindBoxService.drawBlindbox(200L, 1L))
+        assertThatThrownBy(() -> blindBoxService.payCallback("NO-1", "P-1"))
                 .isInstanceOf(RuntimeException.class)
-                .hasMessage("db error");
+                .hasMessage("mq error");
         verify(productClient).restore(any(StockOperateRequest.class));
+    }
+
+    private BlindBoxOrder order(Long id, int status) {
+        BlindBoxOrder order = new BlindBoxOrder();
+        order.setId(id);
+        order.setOrderNo("NO-1");
+        order.setUserId(200L);
+        order.setSeriesId(1L);
+        order.setPrice(5900);
+        order.setStatus(status);
+        return order;
     }
 
     private BlindBoxItem item(Long id, Long skuId, int probability) {

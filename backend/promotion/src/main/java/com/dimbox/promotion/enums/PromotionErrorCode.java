@@ -17,7 +17,9 @@ public enum PromotionErrorCode {
     RATE_LIMITED(429, "请求过于频繁"),
     BLINDBOX_SERIES_NOT_FOUND(404, "盲盒系列不存在或已下架"),
     BLINDBOX_ITEM_NOT_FOUND(404, "盲盒款式不存在"),
+    BLINDBOX_ORDER_NOT_FOUND(404, "盲盒抽盒单不存在"),
     PROBABILITY_SUM_ERROR(409, "概率配置错误");
+
 
     private final int code;
     private final String message;

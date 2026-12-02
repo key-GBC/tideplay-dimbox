@@ -24,10 +24,15 @@ import com.dimbox.promotion.mapper.BlindBoxSeriesMapper;
 import com.dimbox.promotion.mq.BlindBoxMessage;
 import com.dimbox.promotion.mq.BlindBoxMessageProducer;
 import com.dimbox.promotion.service.BlindBoxService;
+import com.dimbox.promotion.client.CreatePaymentRequest;
+import com.dimbox.promotion.client.PaymentClient;
+import com.dimbox.promotion.client.PaymentInfoResponse;
+import com.dimbox.promotion.dto.blindbox.BlindBoxOrderInfoResponseDto;
 import feign.FeignException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
@@ -45,6 +50,7 @@ public class BlindBoxServiceImpl implements BlindBoxService {
     private final BlindBoxOrderMapper orderMapper;
     private final ProductClient productClient;
     private final BlindBoxMessageProducer blindBoxMessageProducer;
+    private final PaymentClient paymentClient;
 
     @Override
     public PageResult<SeriesListResponseDto> pageSeries(SeriesListQueryDto query) {
@@ -79,40 +85,36 @@ public class BlindBoxServiceImpl implements BlindBoxService {
     @Override
     public DrawResponseDto drawBlindbox(Long userId, Long seriesId) {
         BlindBoxSeries series = getEnabledSeries(seriesId);
-        List<BlindBoxItem> items = itemMapper.selectList(
-                new LambdaQueryWrapper<BlindBoxItem>()
-                        .eq(BlindBoxItem::getSeriesId, seriesId));
-        if (items.isEmpty()) {
-            throw PromotionErrorCode.BLINDBOX_ITEM_NOT_FOUND.exception();
-        }
 
-        // 概率抽取 + 同步扣库存：这两步必须同步，是防超卖的正确性核心
-        BlindBoxItem selected = randomSelect(items);
-        deductStock(selected.getSkuId());
-
-        // 落库交给 MQ 异步处理，消息携带抽盒结果快照
+        // 1. 创建盲盒抽盒单（待支付）
         String orderNo = String.valueOf(IdWorker.getId());
-        BlindBoxMessage message = new BlindBoxMessage(
-                orderNo,
-                userId,
-                seriesId,
-                selected.getId(),
-                selected.getSkuId(),
-                series.getPrice(),
-                selected.getIsHidden());
+        BlindBoxOrder order = new BlindBoxOrder();
+        order.setOrderNo(orderNo);
+        order.setUserId(userId);
+        order.setSeriesId(seriesId);
+        order.setPrice(series.getPrice());
+        order.setStatus(0);
+        orderMapper.insert(order);
+
+        // 2. 调 payment 创建盲盒支付单
+        PaymentInfoResponse payment;
         try {
-            blindBoxMessageProducer.send(message);
-        } catch (Exception e) {
-            // 发消息失败：回补库存，保证「扣了库存就有消息」最终一致
-            restoreStock(selected.getSkuId());
-            throw e;
+            payment = paymentClient.create(userId, new CreatePaymentRequest(orderNo, "BLINDBOX")).getData();
+        } catch (FeignException e) {
+            // P0 简化补偿：创建支付单失败则回滚抽盒单
+            orderMapper.deleteById(order.getId());
+            throw new BizException(500, "创建支付单失败");
         }
+
+        // 3. 回填支付单号
+        BlindBoxOrder update = new BlindBoxOrder();
+        update.setId(order.getId());
+        update.setPaymentNo(payment.getPaymentNo());
+        orderMapper.updateById(update);
 
         DrawResponseDto dto = new DrawResponseDto();
         dto.setOrderNo(orderNo);
-        dto.setStyleName(selected.getStyleName());
-        dto.setImage(selected.getImage());
-        dto.setIsHidden(selected.getIsHidden());
+        dto.setPaymentNo(payment.getPaymentNo());
         return dto;
     }
 
@@ -127,6 +129,62 @@ public class BlindBoxServiceImpl implements BlindBoxService {
                 .map(this::toRecordResponse)
                 .collect(Collectors.toList());
         return PageResult.of(result.getTotal(), records, query.getPageNum(), query.getPageSize());
+    }
+
+    @Override
+    @Transactional
+    public void payCallback(String orderNo, String paymentNo) {
+        BlindBoxOrder order = orderMapper.selectOne(
+                new LambdaQueryWrapper<BlindBoxOrder>().eq(BlindBoxOrder::getOrderNo, orderNo));
+        if (order == null) {
+            throw PromotionErrorCode.BLINDBOX_ORDER_NOT_FOUND.exception();
+        }
+        // 幂等：已抽过直接返回
+        if (order.getStatus() != null && order.getStatus() == 2) {
+            return;
+        }
+
+        List<BlindBoxItem> items = itemMapper.selectList(
+                new LambdaQueryWrapper<BlindBoxItem>().eq(BlindBoxItem::getSeriesId, order.getSeriesId()));
+        if (items.isEmpty()) {
+            throw PromotionErrorCode.BLINDBOX_ITEM_NOT_FOUND.exception();
+        }
+
+        // 抽款式 + 扣库存（同步，防超卖）
+        BlindBoxItem selected = randomSelect(items);
+        deductStock(selected.getSkuId());
+
+        // 发 MQ 异步落库，填款式快照
+        BlindBoxMessage message = new BlindBoxMessage(
+                orderNo, order.getUserId(), order.getSeriesId(),
+                selected.getId(), selected.getSkuId(), order.getPrice(), selected.getIsHidden());
+        try {
+            blindBoxMessageProducer.send(message);
+        } catch (Exception e) {
+            restoreStock(selected.getSkuId());
+            throw e;
+        }
+
+        // 标记已支付（抽盒结果由消费者异步落库）
+        BlindBoxOrder update = new BlindBoxOrder();
+        update.setId(order.getId());
+        update.setStatus(1);
+        orderMapper.updateById(update);
+    }
+
+    @Override
+    public BlindBoxOrderInfoResponseDto getBlindBoxOrderInfo(String orderNo) {
+        BlindBoxOrder order = orderMapper.selectOne(
+                new LambdaQueryWrapper<BlindBoxOrder>().eq(BlindBoxOrder::getOrderNo, orderNo));
+        if (order == null) {
+            throw PromotionErrorCode.BLINDBOX_ORDER_NOT_FOUND.exception();
+        }
+        BlindBoxOrderInfoResponseDto info = new BlindBoxOrderInfoResponseDto();
+        info.setOrderNo(order.getOrderNo());
+        info.setUserId(order.getUserId());
+        info.setStatus(order.getStatus());
+        info.setPrice(order.getPrice());
+        return info;
     }
 
     private BlindBoxSeries getEnabledSeries(Long id) {

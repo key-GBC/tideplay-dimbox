@@ -28,5 +28,9 @@ public class BlindBoxOrder {
 
     private Integer isHidden;
 
+    private Integer status;
+
+    private String paymentNo;
+
     private LocalDateTime createdAt;
 }

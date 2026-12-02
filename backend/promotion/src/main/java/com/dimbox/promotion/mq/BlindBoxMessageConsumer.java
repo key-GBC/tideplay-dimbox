@@ -10,7 +10,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.amqp.support.AmqpHeaders;
-import org.springframework.dao.DuplicateKeyException;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.stereotype.Component;
 
@@ -33,10 +33,24 @@ public class BlindBoxMessageConsumer {
                           Channel channel,
                           @Header(AmqpHeaders.DELIVERY_TAG) long deliveryTag) throws IOException {
         try {
-            blindBoxOrderMapper.insert(bulidOrder(message));
-            channel.basicAck(deliveryTag, false);
-        } catch (DuplicateKeyException e) {
-            // order_no 唯一索引冲突：重复消息已处理过，直接确认
+            BlindBoxOrder order = blindBoxOrderMapper.selectOne(new LambdaQueryWrapper<BlindBoxOrder>()
+                    .eq(BlindBoxOrder::getOrderNo, message.getOrderNo()));
+            if (order == null) {
+                throw new RuntimeException("盲盒单不存在: " + message.getOrderNo());
+            }
+            // 幂等：已抽过直接确认
+            if (order.getStatus() != null && order.getStatus() == 2) {
+                channel.basicAck(deliveryTag, false);
+                return;
+            }
+            // 填款式快照 + 标记已抽
+            BlindBoxOrder update = new BlindBoxOrder();
+            update.setId(order.getId());
+            update.setItemId(message.getItemId());
+            update.setSkuId(message.getSkuId());
+            update.setIsHidden(message.getIsHidden());
+            update.setStatus(2);
+            blindBoxOrderMapper.updateById(update);
             channel.basicAck(deliveryTag, false);
         } catch (Exception e) {
             // 落库失败：回补库存，拒绝消息（requeue=false，转入死信队列）
@@ -46,17 +60,6 @@ public class BlindBoxMessageConsumer {
         }
     }
 
-    private BlindBoxOrder bulidOrder(BlindBoxMessage message) {
-        BlindBoxOrder order = new BlindBoxOrder();
-        order.setOrderNo(message.getOrderNo());
-        order.setUserId(message.getUserId());
-        order.setSeriesId(message.getSeriesId());
-        order.setItemId(message.getItemId());
-        order.setSkuId(message.getSkuId());
-        order.setPrice(message.getPrice());
-        order.setIsHidden(message.getIsHidden());
-        return order;
-    }
 
     private void restoreStock(Long skuId) {
         try {

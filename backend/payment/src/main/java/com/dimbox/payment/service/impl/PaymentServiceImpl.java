@@ -18,6 +18,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.dimbox.payment.client.BlindBoxClient;
+import com.dimbox.payment.client.BlindBoxOrderInfo;
+import com.dimbox.payment.dto.BlindBoxPayCallbackRequest;
 
 import java.time.LocalDateTime;
 
@@ -29,32 +32,51 @@ public class PaymentServiceImpl implements PaymentService {
 
     private final PaymentMapper paymentMapper;
     private final OrderClient orderClient;
+    private final BlindBoxClient blindBoxClient;
 
     @Override
     @Transactional
     public PaymentResponseDto create(Long userId, CreatePaymentRequestDto request) {
 
-        OrderInfoResponse order = getOrder(request.getOrderNo());
+        String bizType = (request.getBizType() == null || request.getBizType().isBlank())
+                ? "ORDER" : request.getBizType();
 
-        if(!userId.equals(order.getUserId())) {
-            throw PaymentErrorCode.NO_PERMISSION.exception();
-        }
-
-        if(order.getStatus() == null || order.getStatus() != ORDER_STATUS_PENDING_PAYMENT) {
-            throw PaymentErrorCode.ORDER_STATUS_ERROR.exception();
+        String orderNo;
+        Integer amount;
+        if ("BLINDBOX".equals(bizType)) {
+            BlindBoxOrderInfo info = getBlindBoxOrder(request.getOrderNo());
+            if (!userId.equals(info.getUserId())) {
+                throw PaymentErrorCode.NO_PERMISSION.exception();
+            }
+            if (info.getStatus() == null || info.getStatus() != 0) {
+                throw PaymentErrorCode.ORDER_STATUS_ERROR.exception();
+            }
+            orderNo = info.getOrderNo();
+            amount = info.getPrice();
+        } else {
+            OrderInfoResponse order = getOrder(request.getOrderNo());
+            if (!userId.equals(order.getUserId())) {
+                throw PaymentErrorCode.NO_PERMISSION.exception();
+            }
+            if (order.getStatus() == null || order.getStatus() != ORDER_STATUS_PENDING_PAYMENT) {
+                throw PaymentErrorCode.ORDER_STATUS_ERROR.exception();
+            }
+            orderNo = order.getOrderNo();
+            amount = order.getTotalAmount();
         }
 
         Payment existing = paymentMapper.selectOne(new LambdaQueryWrapper<Payment>()
                 .eq(Payment::getOrderNo, request.getOrderNo()));
-        if(existing != null) {
+        if (existing != null) {
             return toResponse(existing);
         }
         Payment payment = new Payment();
         payment.setPaymentNo(String.valueOf(IdWorker.getId()));
-        payment.setOrderNo(order.getOrderNo());
+        payment.setOrderNo(orderNo);
         payment.setUserId(userId);
-        payment.setAmount(order.getTotalAmount());
+        payment.setAmount(amount);
         payment.setChannel("mock");
+        payment.setBizType(bizType);
         payment.setStatus(PaymentStatus.PENDING.getCode());
         try {
             paymentMapper.insert(payment);
@@ -64,7 +86,7 @@ public class PaymentServiceImpl implements PaymentService {
             if (duplicate != null) {
                 return toResponse(duplicate);
             }
-                throw e;
+            throw e;
         }
         return toResponse(payment);
     }
@@ -101,7 +123,11 @@ public class PaymentServiceImpl implements PaymentService {
         if(payment.getStatus() != null && payment.getStatus() == PaymentStatus.PAID.getCode()) {
             return;
         }
-        markOrderPaid(payment.getOrderNo());
+        if("BLINDBOX".equals(payment.getBizType())) {
+            markBlindBoxPaid(payment.getOrderNo(), payment.getPaymentNo());
+        } else {
+            markOrderPaid(payment.getOrderNo());
+        }
 
         LocalDateTime now = LocalDateTime.now();
         Payment update = new Payment();
@@ -112,6 +138,35 @@ public class PaymentServiceImpl implements PaymentService {
 
         payment.setStatus(PaymentStatus.PAID.getCode());
         payment.setPaidAt(now);
+    }
+
+    private void markBlindBoxPaid(String orderNo, String paymentNo) {
+        try {
+            blindBoxClient.payCallback(new BlindBoxPayCallbackRequest(orderNo, paymentNo));
+        } catch (FeignException e) {
+            if (e.status() == 404) {
+                throw PaymentErrorCode.ORDER_NOT_FOUND.exception();
+            }
+            if (e.status() == 409) {
+                throw PaymentErrorCode.ORDER_STATUS_ERROR.exception();
+            }
+            throw new BizException(500, "盲盒服务调用失败");
+        }
+    }
+
+    private BlindBoxOrderInfo getBlindBoxOrder(String orderNo) {
+        try {
+            BlindBoxOrderInfo info = blindBoxClient.getBlindBoxOrder(orderNo).getData();
+            if (info == null) {
+                throw PaymentErrorCode.ORDER_NOT_FOUND.exception();
+            }
+            return info;
+        } catch (FeignException e) {
+            if (e.status() == 404) {
+                throw PaymentErrorCode.ORDER_NOT_FOUND.exception();
+            }
+            throw new BizException(500, "盲盒服务调用失败");
+        }
     }
 
     private void markOrderPaid(String orderNo) {

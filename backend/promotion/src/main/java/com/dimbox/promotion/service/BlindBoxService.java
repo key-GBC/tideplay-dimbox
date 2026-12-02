@@ -7,6 +7,7 @@ import com.dimbox.promotion.dto.blindbox.DrawResponseDto;
 import com.dimbox.promotion.dto.blindbox.SeriesDetailResponseDto;
 import com.dimbox.promotion.dto.blindbox.SeriesListQueryDto;
 import com.dimbox.promotion.dto.blindbox.SeriesListResponseDto;
+import com.dimbox.promotion.dto.blindbox.BlindBoxOrderInfoResponseDto;
 
 public interface BlindBoxService {
 
@@ -17,4 +18,8 @@ public interface BlindBoxService {
     DrawResponseDto drawBlindbox(Long userId, Long seriesId);
 
     PageResult<DrawRecordResponseDto> getDrawRecord(Long userId, DrawRecordQueryDto query);
+
+    void payCallback(String orderNo, String paymentNo);
+
+    BlindBoxOrderInfoResponseDto getBlindBoxOrderInfo(String orderNo);
 }
