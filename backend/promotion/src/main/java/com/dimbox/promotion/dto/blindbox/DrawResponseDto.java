@@ -7,6 +7,8 @@ public class DrawResponseDto {
 
     private String orderNo;
 
+    private String paymentNo;
+
     private String styleName;
 
     private String image;

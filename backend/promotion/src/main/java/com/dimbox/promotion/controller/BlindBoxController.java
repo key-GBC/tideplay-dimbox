@@ -9,6 +9,9 @@ import com.dimbox.promotion.dto.blindbox.SeriesDetailResponseDto;
 import com.dimbox.promotion.dto.blindbox.SeriesListQueryDto;
 import com.dimbox.promotion.dto.blindbox.SeriesListResponseDto;
 import com.dimbox.promotion.service.BlindBoxService;
+import com.dimbox.promotion.dto.blindbox.BlindBoxOrderInfoResponseDto;
+import com.dimbox.promotion.dto.blindbox.BlindBoxPayCallbackRequestDto;
+import org.springframework.web.bind.annotation.RequestBody;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -44,5 +47,16 @@ public class BlindBoxController {
     public Result<PageResult<DrawRecordResponseDto>> getDrawRecord(@RequestHeader("X-User-Id") Long userId,
                                                                    DrawRecordQueryDto query) {
         return Result.success(blindBoxService.getDrawRecord(userId, query));
+    }
+
+    @PostMapping("/pay-callback")
+    public Result<Void> payCallback(@RequestBody BlindBoxPayCallbackRequestDto request) {
+        blindBoxService.payCallback(request.getOrderNo(), request.getPaymentNo());
+        return Result.success();
+    }
+
+    @GetMapping("/order/{orderNo}")
+    public Result<BlindBoxOrderInfoResponseDto> getBlindBoxOrder(@PathVariable("orderNo") String orderNo) {
+        return Result.success(blindBoxService.getBlindBoxOrderInfo(orderNo));
     }
 }

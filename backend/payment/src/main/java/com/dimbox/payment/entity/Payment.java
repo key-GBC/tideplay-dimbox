@@ -36,6 +36,9 @@ public class Payment {
   /** 支付渠道，P0 固定为 mock */
   private String channel;
 
+  /** 业务类型：ORDER 订单 / BLINDBOX 盲盒 */
+  private String bizType;
+
   /** 状态：10 待支付 / 20 已支付 */
   private Integer status;
 

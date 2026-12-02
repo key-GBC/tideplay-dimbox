@@ -11,17 +11,16 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.dao.DuplicateKeyException;
 
 import java.io.IOException;
 
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
-public class BlindBoxMessageConsumerTest {
+class BlindBoxMessageConsumerTest {
 
     @Mock
     private BlindBoxOrderMapper orderMapper;
@@ -44,26 +43,36 @@ public class BlindBoxMessageConsumerTest {
     }
 
     @Test
-    void onMessage_落库成功时确认且不回补() throws IOException {
+    void onMessage_填款式快照并标记已抽() throws IOException {
+        BlindBoxOrder order = new BlindBoxOrder();
+        order.setId(1L);
+        order.setStatus(1);
+        when(orderMapper.selectOne(any())).thenReturn(order);
+
         consumer.onMessage(message, channel, deliveryTag);
 
+        verify(orderMapper).updateById(any(BlindBoxOrder.class));
         verify(channel).basicAck(deliveryTag, false);
         verify(productClient, never()).restore(any());
     }
 
     @Test
-    void onMessage_重复消息时确认并丢弃() throws IOException {
-        doThrow(new DuplicateKeyException("dup")).when(orderMapper).insert(any(BlindBoxOrder.class));
+    void onMessage_已抽时跳过不重复更新() throws IOException {
+        BlindBoxOrder order = new BlindBoxOrder();
+        order.setId(1L);
+        order.setStatus(2);
+        when(orderMapper.selectOne(any())).thenReturn(order);
 
         consumer.onMessage(message, channel, deliveryTag);
 
         verify(channel).basicAck(deliveryTag, false);
+        verify(orderMapper, never()).updateById(any(BlindBoxOrder.class));
         verify(productClient, never()).restore(any());
     }
 
     @Test
-    void onMessage_落库失败时回补库存并拒绝() throws IOException {
-        doThrow(new RuntimeException("db error")).when(orderMapper).insert(any(BlindBoxOrder.class));
+    void onMessage_盲盒单不存在时回补并拒绝() throws IOException {
+        when(orderMapper.selectOne(any())).thenReturn(null);
 
         consumer.onMessage(message, channel, deliveryTag);
 
