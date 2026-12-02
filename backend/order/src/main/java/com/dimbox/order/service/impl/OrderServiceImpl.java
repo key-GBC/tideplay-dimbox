@@ -16,14 +16,20 @@ import com.dimbox.order.enums.OrderErrorCode;
 import com.dimbox.order.mapper.OrderItemMapper;
 import com.dimbox.order.mapper.OrderMapper;
 import com.dimbox.order.service.OrderService;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.dao.DuplicateKeyException;
 import feign.FeignException;
+import com.dimbox.order.entity.OrderOutbox;
+import com.dimbox.order.mapper.OrderOutboxMapper;
+import com.dimbox.order.mq.RestoreMessage;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.List;
 import java.util.stream.Collectors;
+
 
 /**
  * 订单服务实现。
@@ -40,6 +46,10 @@ public class OrderServiceImpl implements OrderService {
     private final OrderMapper orderMapper;
     /** 商品服务 Feign 客户端 */
     private final ProductClient productClient;
+
+    private final OrderOutboxMapper orderOutboxMapper;
+
+    private final ObjectMapper objectMapper;
 
     @Override
     @Transactional
@@ -121,17 +131,26 @@ public class OrderServiceImpl implements OrderService {
         if (order.getStatus() == null || order.getStatus() != OrderStatus.PENDING_PAYMENT.getCode()) {
             throw OrderErrorCode.ORDER_STATUS_ERROR.exception();
         }
-        // 3. 查出全部明细，逐个回补库存
+
         List<OrderItem> items = orderItemMapper.selectList(new LambdaQueryWrapper<OrderItem>()
                 .eq(OrderItem::getOrderId, orderId));
-        for (OrderItem item : items) {
-            restoreStock(item.getSkuId(), item.getQuantity());
-        }
-        // 4. 把订单状态改成「已取消」
+
         Order update = new Order();
         update.setId(orderId);
         update.setStatus(OrderStatus.CANCELLED.getCode());
         orderMapper.updateById(update);
+
+        RestoreMessage message = new RestoreMessage();
+        message.setOrderNo(order.getOrderNo());
+        message.setItems(items.stream()
+                .map(item -> new RestoreMessage.RestoreItem(item.getSkuId(), item.getQuantity()))
+                .collect(Collectors.toList()));
+
+        OrderOutbox outbox = new OrderOutbox();
+        outbox.setOrderNo(order.getOrderNo());
+        outbox.setPayload(toJson(message));
+        outbox.setStatus(0);
+        orderOutboxMapper.insert(outbox);
     }
 
     @Override
@@ -225,6 +244,14 @@ public class OrderServiceImpl implements OrderService {
             productClient.restore(new StockOperateRequest(skuId, quantity));
         } catch (FeignException e) {
             throw new BizException(500, "库存回补失败，请稍后重试");
+        }
+    }
+
+    private String toJson(RestoreMessage message) {
+        try {
+            return objectMapper.writeValueAsString(message);
+        } catch (JsonProcessingException e) {
+            throw new BizException(500, "回补消息序列化失败");
         }
     }
 

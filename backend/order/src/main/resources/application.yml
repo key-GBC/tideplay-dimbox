@@ -20,6 +20,12 @@ spring:
     username: ${MYSQL_USERNAME:}
     password: ${MYSQL_PASSWORD:}
 
+  rabbitmq:
+    host: ${RABBITMQ_HOST:}
+    port: ${RABBITMQ_PORT:}
+    username: ${RABBITMQ_USERNAME:}
+    password: ${RABBITMQ_PASSWORD:}
+
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
