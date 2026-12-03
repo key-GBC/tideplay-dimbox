@@ -73,6 +73,8 @@ UPDATE t_user SET role = 1 WHERE username = '你的管理员账号';
 
 每个服务的 `application.yml` 使用 `${VAR}` 占位符，真实值放在 `application-local.yml`（已 gitignore）。启动前为每个服务复制一份并填入真实连接信息，变量清单见各服务的 `application-local.yml` 样板。
 
+> 服务间调用需要共享令牌：`product` / `order` / `payment` / `promotion` 四个服务的 `application-local.yml` 都要配置 `dimbox.internal.token`（四个服务用同一个值），否则服务间 Feign 调用会返回 `403`。
+
 ### 4. 启动后端
 
 依次启动：`gateway` → `user` → `product` → `order` → `payment` → `promotion`（后三者无强顺序）。
