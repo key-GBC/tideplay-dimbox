@@ -12,6 +12,9 @@ import lombok.Data;
 @Data
 public class SkuRequestDto {
 
+    /** SKU id，更新时必填，新增时为空 */
+    private Long id;
+
     /** 款式/规格名 */
     @NotBlank(message = "款式名不能为空")
     @Size(max = 128, message = "款式名最长128字")

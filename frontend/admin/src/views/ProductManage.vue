@@ -34,7 +34,7 @@ async function loadMeta() {
 }
 
 function blankForm() {
-  return { id: null, categoryId: null, brandId: null, name: '', subTitle: '', mainImage: '', detail: '', skus: [{ skuName: '', image: '', price: 0, stock: 0 }] }
+  return { id: null, categoryId: null, brandId: null, name: '', subTitle: '', mainImage: '', detail: '', skus: [{ id: null, skuName: '', image: '', price: 0, stock: 0 }] }
 }
 
 function openAdd() {
@@ -52,13 +52,13 @@ async function openEdit(row) {
     subTitle: detail.subTitle,
     mainImage: detail.mainImage,
     detail: detail.detail,
-    skus: detail.skus.map((s) => ({ skuName: s.skuName, image: s.image, price: s.price, stock: s.stock })),
+    skus: detail.skus.map((s) => ({ id: s.id, skuName: s.skuName, image: s.image, price: s.price, stock: s.stock })),
   }
   dialogVisible.value = true
 }
 
 function addSkuRow() {
-  form.value.skus.push({ skuName: '', image: '', price: 0, stock: 0 })
+  form.value.skus.push({ id: null, skuName: '', image: '', price: 0, stock: 0 })
 }
 
 function removeSkuRow(index) {

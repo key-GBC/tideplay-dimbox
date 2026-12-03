@@ -25,8 +25,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -196,9 +198,7 @@ public class ProductServiceImpl implements ProductService {
                 .set(Product::getDetail, request.getDetail());
         productMapper.update(null, wrapper);
 
-        // P0 简化：删除旧 SKU 后重建（会重置 SKU id 和库存，订单模块接入后需改成按 id 更新）
-        productSkuMapper.delete(new LambdaQueryWrapper<ProductSku>().eq(ProductSku::getProductId, id));
-        saveSkus(id, request.getSkus());
+        syncSkus(id, request.getSkus());
         productCacheService.evict(id);
     }
 
@@ -305,6 +305,49 @@ public class ProductServiceImpl implements ProductService {
             sku.setStock(req.getStock());
             sku.setStatus(1);
             productSkuMapper.insert(sku);
+        }
+    }
+
+    /**
+     * 增量同步 SKU：新增、更新、删除。
+     * 更新已有 SKU 时不写 stock，避免编辑商品时意外重置库存。
+     */
+    private void syncSkus(Long productId, List<SkuRequestDto> requestSkus) {
+        List<ProductSku> existing = productSkuMapper.selectList(
+                new LambdaQueryWrapper<ProductSku>().eq(ProductSku::getProductId, productId));
+        Map<Long, ProductSku> existingById = existing.stream()
+                .collect(Collectors.toMap(ProductSku::getId, s -> s));
+        Set<Long> keptIds = new HashSet<>();
+
+        for (SkuRequestDto req : requestSkus) {
+            if (req.getId() == null) {
+                ProductSku sku = new ProductSku();
+                sku.setProductId(productId);
+                sku.setSkuName(req.getSkuName());
+                sku.setImage(req.getImage());
+                sku.setPrice(req.getPrice());
+                sku.setStock(req.getStock());
+                sku.setStatus(1);
+                productSkuMapper.insert(sku);
+            } else {
+                ProductSku old = existingById.get(req.getId());
+                if (old == null) {
+                    throw ProductErrorCode.SKU_NOT_FOUND.exception();
+                }
+                ProductSku update = new ProductSku();
+                update.setId(req.getId());
+                update.setSkuName(req.getSkuName());
+                update.setImage(req.getImage());
+                update.setPrice(req.getPrice());
+                productSkuMapper.updateById(update);
+                keptIds.add(req.getId());
+            }
+        }
+
+        for (ProductSku old : existing) {
+            if (!keptIds.contains(old.getId())) {
+                productSkuMapper.deleteById(old.getId());
+            }
         }
     }
 
