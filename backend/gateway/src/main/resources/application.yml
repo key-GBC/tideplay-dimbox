@@ -60,6 +60,7 @@ dimbox:
       - GET:/api/product/list
       - GET:/api/product/*
       - POST:/api/payment/callback
+      - GET:/api/user/uploads/*
     adminPaths:
       - POST:/api/product
       - PUT:/api/product/*

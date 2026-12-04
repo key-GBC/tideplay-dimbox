@@ -25,6 +25,9 @@ out/
 *.log
 logs/
 
+# ---- 上传文件 ----
+uploads/
+
 # ---- Node / Vue ----
 node_modules/
 dist/
