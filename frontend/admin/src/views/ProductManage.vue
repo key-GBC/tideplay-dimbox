@@ -4,7 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   getAdminProductList, getAdminProductDetail, addProduct, updateProduct, updateProductStatus, deleteProduct,
   addSku, updateSku, updateSkuStatus, deleteSku,
-  getAdminCategoryTree, getBrandList,
+  getAdminCategoryTree, getBrandList, uploadImage,
 } from '../api/product'
 
 const list = ref([])
@@ -159,6 +159,36 @@ async function removeSku(row, sku) {
   load()
 }
 
+async function handleMainUpload(options) {
+  try {
+    const data = await uploadImage(options.file)
+    form.value.mainImage = data.url
+    options.onSuccess(data)
+  } catch (e) {
+    options.onError(e)
+  }
+}
+
+async function handleSkuImageUpload(options, sku) {
+  try {
+    const data = await uploadImage(options.file)
+    sku.image = data.url
+    options.onSuccess(data)
+  } catch (e) {
+    options.onError(e)
+  }
+}
+
+async function handleSkuFormUpload(options) {
+  try {
+    const data = await uploadImage(options.file)
+    skuForm.value.image = data.url
+    options.onSuccess(data)
+  } catch (e) {
+    options.onError(e)
+  }
+}
+
 function search() {
   pageNum.value = 1
   load()
@@ -250,7 +280,10 @@ onMounted(() => {
           </el-select>
         </el-form-item>
         <el-form-item label="主图">
-          <el-input v-model="form.mainImage" placeholder="图片 URL" />
+          <el-upload :show-file-list="false" :http-request="handleMainUpload" accept="image/jpeg,image/png,image/webp">
+            <img v-if="form.mainImage" :src="form.mainImage" class="img-preview" alt="主图" />
+            <el-button v-else>上传主图</el-button>
+          </el-upload>
         </el-form-item>
         <el-form-item label="详情">
           <el-input v-model="form.detail" type="textarea" :rows="3" />
@@ -259,7 +292,10 @@ onMounted(() => {
           <div class="sku-list">
             <div v-for="(sku, i) in form.skus" :key="i" class="sku-row">
               <el-input v-model="sku.skuName" placeholder="款式名" style="width: 140px" />
-              <el-input v-model="sku.image" placeholder="图片 URL" style="width: 180px" />
+              <el-upload :show-file-list="false" :http-request="(o) => handleSkuImageUpload(o, sku)" accept="image/jpeg,image/png,image/webp">
+                <img v-if="sku.image" :src="sku.image" class="img-preview-sm" alt="图片" />
+                <el-button v-else size="small">传图</el-button>
+              </el-upload>
               <el-input-number v-model="sku.price" :min="0" :step="100" placeholder="价格(分)" style="width: 150px" />
               <el-input-number v-model="sku.stock" :min="0" placeholder="库存" style="width: 130px" />
               <el-button link type="danger" :disabled="form.skus.length <= 1" @click="removeSkuRow(i)">删除</el-button>
@@ -280,7 +316,10 @@ onMounted(() => {
           <el-input v-model="skuForm.skuName" maxlength="128" />
         </el-form-item>
         <el-form-item label="图片">
-          <el-input v-model="skuForm.image" placeholder="图片 URL" />
+          <el-upload :show-file-list="false" :http-request="handleSkuFormUpload" accept="image/jpeg,image/png,image/webp">
+            <img v-if="skuForm.image" :src="skuForm.image" class="img-preview" alt="图片" />
+            <el-button v-else>上传图片</el-button>
+          </el-upload>
         </el-form-item>
         <el-form-item label="价格(分)">
           <el-input-number v-model="skuForm.price" :min="0" :step="100" style="width: 100%" />
@@ -335,5 +374,21 @@ onMounted(() => {
   gap: 8px;
   margin-bottom: 8px;
   align-items: center;
+}
+.img-preview {
+  width: 80px;
+  height: 80px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: #f3f4f6;
+}
+.img-preview-sm {
+  width: 40px;
+  height: 40px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: #f3f4f6;
 }
 </style>

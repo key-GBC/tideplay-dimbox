@@ -15,6 +15,6 @@ public class InternalAuthWebConfig implements WebMvcConfigurer {
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(internalTokenInterceptor)
-                .addPathPatterns("/product/stock/**", "/product/sku/**");
+                .addPathPatterns("/product/stock/**", "/product/internal/**");
     }
 }
