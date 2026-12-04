@@ -33,7 +33,7 @@ public class ProductController {
     /**
      * 查询单个 SKU 详情（内部调用）。
      */
-    @GetMapping("/sku/{id}")
+    @GetMapping("/internal/sku/{id}")
     public Result<SkuDetailResponseDto> skuDetail(@PathVariable("id") Long skuId) {
         return Result.success(productService.getSkuDetail(skuId));
     }

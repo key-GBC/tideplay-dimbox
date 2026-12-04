@@ -65,3 +65,9 @@ export function updateSkuStatus(skuId, status) {
 export function deleteSku(skuId) {
   return request.delete(`/api/product/sku/${skuId}`)
 }
+
+export function uploadImage(file) {
+  const formData = new FormData()
+  formData.append('file', file)
+  return request.post('/api/product/image/upload', formData)
+}

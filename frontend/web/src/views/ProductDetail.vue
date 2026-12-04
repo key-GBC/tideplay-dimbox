@@ -1,7 +1,7 @@
 <template>
   <div v-if="product" class="detail">
     <div class="left">
-      <img :src="product.mainImage || ''" :alt="product.name" />
+      <img :src="displayImage" :alt="product.name" />
     </div>
     <div class="right">
       <h1>{{ product.name }}</h1>
@@ -47,6 +47,11 @@ const quantity = ref(1)
 const selectedSku = computed(() => {
   if (!product.value || !selectedSkuId.value) return null
   return product.value.skus.find((s) => s.id === selectedSkuId.value)
+})
+
+const displayImage = computed(() => {
+  if (!product.value) return ''
+  return (selectedSku.value && selectedSku.value.image) || product.value.mainImage || ''
 })
 
 onMounted(async () => {

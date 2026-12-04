@@ -16,6 +16,6 @@ public interface ProductClient {
     @PostMapping("/product/stock/restore")
     Result<Void> restore(@RequestBody StockOperateRequest request);
 
-    @GetMapping("/product/sku/{id}")
+    @GetMapping("/product/internal/sku/{id}")
     Result<SkuInfoResponse> getSku(@PathVariable("id") Long skuId);
 }

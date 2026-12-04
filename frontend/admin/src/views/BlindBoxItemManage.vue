@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getSeriesDetail, createItem, updateItem, deleteItem } from '../api/blindbox'
+import { uploadImage } from '../api/product'
 
 const route = useRoute()
 const router = useRouter()
@@ -73,6 +74,16 @@ async function remove(row) {
   load()
 }
 
+async function handleImageUpload(options) {
+  try {
+    const data = await uploadImage(options.file)
+    form.value.image = data.url
+    options.onSuccess(data)
+  } catch (e) {
+    options.onError(e)
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -120,7 +131,10 @@ onMounted(load)
           <el-input v-model="form.styleName" maxlength="64" />
         </el-form-item>
         <el-form-item label="图片">
-          <el-input v-model="form.image" placeholder="款式图片 URL" />
+          <el-upload :show-file-list="false" :http-request="handleImageUpload" accept="image/jpeg,image/png,image/webp">
+            <img v-if="form.image" :src="form.image" class="img-preview" alt="图片" />
+            <el-button v-else>上传图片</el-button>
+          </el-upload>
         </el-form-item>
         <el-form-item label="概率(万分比)">
           <el-input-number v-model="form.probability" :min="0" :max="10000" style="width: 100%" />
@@ -158,5 +172,13 @@ onMounted(load)
 }
 .back {
   margin-top: 16px;
+}
+.img-preview {
+  width: 80px;
+  height: 80px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: #f3f4f6;
 }
 </style>

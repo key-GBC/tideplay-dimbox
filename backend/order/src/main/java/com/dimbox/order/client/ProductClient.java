@@ -21,7 +21,7 @@ public interface ProductClient {
      * @param skuId SKU id
      * @return SKU 详情
      */
-    @GetMapping("/product/sku/{id}")
+    @GetMapping("/product/internal/sku/{id}")
     Result<SkuDetailResponse> getSku(@PathVariable("id") Long skuId);
 
     /**
