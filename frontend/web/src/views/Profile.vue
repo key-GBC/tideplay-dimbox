@@ -28,7 +28,16 @@
                 <el-date-picker :disabled="!editMode" v-model="profileForm.birthday" type="date" value-format="YYYY-MM-DD" placeholder="选择日期" />
               </el-form-item>
               <el-form-item label="头像">
-                <el-input :disabled="!editMode" v-model="profileForm.avatar" placeholder="头像图片 URL（选填）" />
+                <el-upload
+                  class="avatar-uploader"
+                  :show-file-list="false"
+                  :http-request="handleAvatarUpload"
+                  :disabled="!editMode"
+                  accept="image/jpeg,image/png,image/webp"
+                >
+                  <img v-if="profileForm.avatar" :src="profileForm.avatar" class="avatar-preview" alt="头像" />
+                  <el-button v-else :disabled="!editMode">上传头像</el-button>
+                </el-upload>
               </el-form-item>
               <el-form-item label="简介">
                 <el-input :disabled="!editMode" v-model="profileForm.bio" type="textarea" :rows="3" maxlength="255" />
@@ -123,6 +132,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   profile, updateProfile, changePassword,
   addressList, addAddress, updateAddress, deleteAddress, setDefaultAddress,
+  uploadAvatar,
 } from '../api/user'
 import { useUserStore } from '../stores/user'
 
@@ -175,6 +185,17 @@ async function saveProfile() {
   })
   editMode.value = false
   ElMessage.success('资料已保存')
+}
+
+async function handleAvatarUpload(options) {
+  try {
+    const data = await uploadAvatar(options.file)
+    profileForm.value.avatar = data.url
+    ElMessage.success('头像上传成功')
+    options.onSuccess(data)
+  } catch (e) {
+    options.onError(e)
+  }
 }
 
 async function savePassword() {
@@ -242,4 +263,13 @@ onMounted(load)
 .phone { color: var(--text-muted); }
 .address-line2 { color: var(--text-muted); font-size: 13px; margin-top: 4px; }
 .address-actions { display: flex; gap: 4px; flex-shrink: 0; }
+.avatar-uploader .avatar-preview {
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  object-fit: cover;
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: #f3f4f6;
+}
 </style>

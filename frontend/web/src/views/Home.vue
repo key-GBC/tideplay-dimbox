@@ -3,6 +3,8 @@
     <header class="topbar">
       <span class="brand">次元匣社</span>
       <div class="user">
+        <img v-if="avatar" :src="avatar" class="avatar-img" alt="头像" />
+        <span v-else class="avatar-fallback">{{ initial }}</span>
         <span v-if="userStore.user" class="nickname">{{ userStore.user.nickname || userStore.user.username }}</span>
         <el-button size="small" @click="router.push('/profile')">个人中心</el-button>
         <el-button size="small" @click="logout">退出登录</el-button>
@@ -48,14 +50,21 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { getCategoryTree, getBrandList, getProductList } from '../api/product'
+import { profile } from '../api/user'
 import { useUserStore } from '../stores/user'
 import ProductCard from '../components/ProductCard.vue'
 
 const router = useRouter()
 const userStore = useUserStore()
+
+const avatar = ref('')
+const initial = computed(() => {
+  const name = userStore.user?.nickname || userStore.user?.username || ''
+  return name ? name[0] : 'U'
+})
 
 const categories = ref([])
 const brands = ref([])
@@ -97,11 +106,25 @@ function logout() {
   router.push({ name: 'login' })
 }
 
-onMounted(async () => {
+onMounted(() => {
+  loadCategories()
+  loadAvatar()
+})
+
+async function loadCategories() {
   categories.value = await getCategoryTree()
   brands.value = await getBrandList()
   loadProducts()
-})
+}
+
+async function loadAvatar() {
+  try {
+    const p = await profile()
+    avatar.value = p.avatar || ''
+  } catch (e) {
+    // 头像拉取失败不影响主流程
+  }
+}
 </script>
 
 <style scoped>
@@ -123,4 +146,23 @@ onMounted(async () => {
 .toolbar { display: flex; gap: 12px; margin-bottom: 16px; }
 .product-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; min-height: 200px; }
 .pagination { margin-top: 20px; display: flex; justify-content: center; }
+.avatar-img {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  background: #f3f4f6;
+}
+.avatar-fallback {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: #409eff;
+  font-size: 14px;
+}
 </style>

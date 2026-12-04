@@ -36,3 +36,9 @@ export function deleteAddress(id) {
 export function setDefaultAddress(id) {
     return request.put(`/api/user/address/${id}/default`)
 }
+
+export function uploadAvatar(file) {
+    const formData = new FormData()
+    formData.append('file', file)
+    return request.post('/api/user/avatar/upload', formData)
+}
